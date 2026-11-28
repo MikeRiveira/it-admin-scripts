@@ -17,7 +17,6 @@
             Tags       = @('Microsoft365', 'EntraID', 'MicrosoftGraph', 'ExchangeOnline', 'Offboarding', 'Licensing', 'Security', 'ITAdmin', 'PSEdition_Core', 'Windows', 'Linux', 'MacOS')
             LicenseUri = 'https://github.com/MikeRiveira/it-admin-scripts/blob/main/LICENSE'
             ProjectUri = 'https://github.com/MikeRiveira/it-admin-scripts'
-            ReleaseNotes = 'https://github.com/MikeRiveira/it-admin-scripts/releases'
         }
     }
 }

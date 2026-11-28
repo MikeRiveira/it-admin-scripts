@@ -1,7 +1,6 @@
 # IT Admin Tools for Microsoft 365
 
 [![CI](https://github.com/MikeRiveira/it-admin-scripts/actions/workflows/ci.yml/badge.svg)](https://github.com/MikeRiveira/it-admin-scripts/actions/workflows/ci.yml)
-[![PowerShell Gallery](https://img.shields.io/powershellgallery/v/ITAdminTools?label=PowerShell%20Gallery)](https://www.powershellgallery.com/packages/ITAdminTools)
 ![PowerShell](https://img.shields.io/badge/PowerShell-7.2%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -76,9 +75,9 @@ Remove licenses      Done    1 license(s) freed
    ```powershell
    Install-Module Microsoft.Graph -Scope CurrentUser
    ```
-2. Install the module from the PowerShell Gallery (or clone this repo and run `Import-Module ./ITAdminTools/ITAdminTools.psd1`):
+2. Clone this repo and import the module:
    ```powershell
-   Install-Module ITAdminTools -Scope CurrentUser
+   Import-Module ./ITAdminTools/ITAdminTools.psd1
    ```
 3. Connect with only the scopes you need (each command's help lists them). The Exchange commands also need the `ExchangeOnlineManagement` module:
    ```powershell
