@@ -21,6 +21,13 @@ BeforeAll {
         'Get-EXORecipient'                                       = '[string]$Identity'
         'Get-EXOMailboxStatistics'                               = '[string]$Identity'
         'Get-InboxRule'                                          = '[string]$Mailbox'
+        'Get-MgGroupMember'                                      = '[string]$GroupId, [switch]$All'
+        'Get-MgDirectoryRole'                                    = '[switch]$All'
+        'Get-MgDirectoryRoleMember'                              = '[string]$DirectoryRoleId, [switch]$All'
+        'Get-MgOrganization'                                     = ''
+        'Get-MgServicePrincipal'                                 = '[switch]$All, [string[]]$Property'
+        'Get-MgServicePrincipalAppRoleAssignment'                = '[string]$ServicePrincipalId, [switch]$All'
+        'Get-MgOauth2PermissionGrant'                            = '[switch]$All'
     }
     foreach ($name in $stubs.Keys) {
         if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
@@ -206,6 +213,114 @@ Describe 'Get-SharedMailboxLicense' {
     It 'keeps the license for an archive or a mailbox over 50 GB' {
         ($shared | Where-Object Mailbox -eq 'service@demoauto.test').Verdict | Should -Be 'Keep: online archive enabled'
         ($shared | Where-Object Mailbox -eq 'big@demoauto.test').Verdict | Should -Be 'Keep: over 50 GB'
+    }
+}
+
+Describe 'Get-VendorAccount' {
+    BeforeAll {
+        Mock -ModuleName ITAdminTools Get-MgGroupMember { [pscustomobject]@{ Id = 'u-dms' } }
+        Mock -ModuleName ITAdminTools Get-MgDirectoryRole {
+            [pscustomobject]@{ Id = 'r-ga'; DisplayName = 'Global Administrator' }
+            [pscustomobject]@{ Id = 'r-ea'; DisplayName = 'Exchange Administrator' }
+        }
+        Mock -ModuleName ITAdminTools Get-MgDirectoryRoleMember {
+            if ($DirectoryRoleId -eq 'r-ga') { [pscustomobject]@{ Id = 'u-msp' }; [pscustomobject]@{ Id = 'u-staff' } }
+            else { [pscustomobject]@{ Id = 'u-msp' } }
+        }
+        Mock -ModuleName ITAdminTools Get-MgUser {
+            # DMS vendor support account, in the vendor group; only non-interactive sign-ins, recent.
+            [pscustomobject]@{ Id = 'u-dms'; DisplayName = 'DMS Support'; UserPrincipalName = 'dms.helpdesk@demoauto.test'; CompanyName = $null; CreatedDateTime = '2024-01-05T00:00:00Z'; PasswordPolicies = 'DisablePasswordExpiration'; SignInActivity = [pscustomobject]@{ LastSignInDateTime = '2025-01-01T00:00:00Z'; LastNonInteractiveSignInDateTime = '2026-11-26T12:00:00Z' } }
+            # MSP account by company name, admin, idle.
+            [pscustomobject]@{ Id = 'u-msp'; DisplayName = 'Firewall Installer'; UserPrincipalName = 'netsetup@demoauto.test'; CompanyName = 'Example Networks LLC'; CreatedDateTime = '2025-02-01T00:00:00Z'; PasswordPolicies = 'None'; SignInActivity = [pscustomobject]@{ LastSignInDateTime = '2026-03-01T12:00:00Z' } }
+            # Contractor by name, never signed in.
+            [pscustomobject]@{ Id = 'u-ctr'; DisplayName = 'Marketing Contractor'; UserPrincipalName = 'ext-marketing@demoauto.test'; CompanyName = 'Demo Auto Group'; CreatedDateTime = '2026-01-15T00:00:00Z'; PasswordPolicies = $null; SignInActivity = [pscustomobject]@{ LastSignInDateTime = $null } }
+            # Active, clean vendor account.
+            [pscustomobject]@{ Id = 'u-ok'; DisplayName = 'Phone Vendor'; UserPrincipalName = 'phones@demoauto.test'; CompanyName = 'Example Voice'; CreatedDateTime = '2025-06-01T00:00:00Z'; PasswordPolicies = $null; SignInActivity = [pscustomobject]@{ LastSignInDateTime = '2026-11-25T00:00:00Z' } }
+            # Internal staff: an admin, but not a vendor.
+            [pscustomobject]@{ Id = 'u-staff'; DisplayName = 'IT Manager'; UserPrincipalName = 'it@demoauto.test'; CompanyName = 'Demo Auto Group'; CreatedDateTime = '2023-01-01T00:00:00Z'; PasswordPolicies = $null; SignInActivity = [pscustomobject]@{ LastSignInDateTime = '2026-11-27T00:00:00Z' } }
+        }
+        $script:rows = Get-VendorAccount -VendorGroupId 'g-vendors' -InternalCompany 'Demo Auto Group' -Now $script:Now
+    }
+
+    It 'finds vendor accounts by group, company and name, and skips staff' {
+        $rows.User | Sort-Object | Should -Be @('dms.helpdesk@demoauto.test', 'ext-marketing@demoauto.test', 'netsetup@demoauto.test', 'phones@demoauto.test')
+        ($rows | Where-Object User -eq 'dms.helpdesk@demoauto.test').MatchedBy | Should -Be 'vendor group'
+        ($rows | Where-Object User -eq 'netsetup@demoauto.test').MatchedBy | Should -Be "company 'Example Networks LLC'"
+        ($rows | Where-Object User -eq 'ext-marketing@demoauto.test').MatchedBy | Should -Be "name matches 'ext-*'"
+    }
+
+    It 'lists admins first with their roles and idle time' {
+        $rows[0].User | Should -Be 'netsetup@demoauto.test'
+        $rows[0].AdminRoles | Should -Be 'Exchange Administrator, Global Administrator'
+        $rows[0].Reason | Should -Be 'no sign-in for 272 days; admin role: Exchange Administrator, Global Administrator'
+    }
+
+    It 'uses non-interactive sign-ins and flags never-expiring passwords' {
+        $dms = $rows | Where-Object User -eq 'dms.helpdesk@demoauto.test'
+        $dms.DaysSinceSignIn | Should -Be 2
+        $dms.Reason | Should -Be 'password never expires'
+        ($rows | Where-Object User -eq 'ext-marketing@demoauto.test').Reason | Should -Be 'never signed in'
+        ($rows | Where-Object User -eq 'phones@demoauto.test').Reason | Should -BeNullOrEmpty
+    }
+
+    It 'returns only flagged accounts with -FlaggedOnly' {
+        (Get-VendorAccount -VendorGroupId 'g-vendors' -InternalCompany 'Demo Auto Group' -FlaggedOnly -Now $script:Now).Count | Should -Be 3
+    }
+}
+
+Describe 'Get-ThirdPartyApp' {
+    BeforeAll {
+        Mock -ModuleName ITAdminTools Get-MgOrganization { [pscustomobject]@{ Id = 'tenant-demo' } }
+        Mock -ModuleName ITAdminTools Get-MgServicePrincipal {
+            [pscustomobject]@{ Id = 'sp-graph'; DisplayName = 'Microsoft Graph'; AppOwnerOrganizationId = 'f8cdef31-a31e-4b4a-93e4-5f571e91255a'; ServicePrincipalType = 'Application'; AppRoles = @(
+                    [pscustomobject]@{ Id = 'role-mail'; Value = 'Mail.Read' }
+                    [pscustomobject]@{ Id = 'role-users'; Value = 'User.Read.All' }) }
+            [pscustomobject]@{ Id = 'sp-backup'; AppId = 'app-backup'; DisplayName = 'Example Backup'; AppOwnerOrganizationId = 'tenant-backup'; ServicePrincipalType = 'Application'; VerifiedPublisher = [pscustomobject]@{ DisplayName = 'Example Backup Inc.' }; AccountEnabled = $true }
+            [pscustomobject]@{ Id = 'sp-sign'; AppId = 'app-sign'; DisplayName = 'Quick Sign'; AppOwnerOrganizationId = 'tenant-sign'; ServicePrincipalType = 'Application'; VerifiedPublisher = [pscustomobject]@{ DisplayName = $null }; AccountEnabled = $true }
+            [pscustomobject]@{ Id = 'sp-crm'; AppId = 'app-crm'; DisplayName = 'Example CRM'; AppOwnerOrganizationId = 'tenant-crm'; ServicePrincipalType = 'Application'; VerifiedPublisher = [pscustomobject]@{ DisplayName = 'Example CRM Co.' }; AccountEnabled = $true }
+            [pscustomobject]@{ Id = 'sp-own'; AppId = 'app-own'; DisplayName = 'Inventory Sync Script'; AppOwnerOrganizationId = 'tenant-demo'; ServicePrincipalType = 'Application'; AccountEnabled = $true }
+            [pscustomobject]@{ Id = 'sp-idle'; AppId = 'app-idle'; DisplayName = 'Unused App'; AppOwnerOrganizationId = 'tenant-idle'; ServicePrincipalType = 'Application'; AccountEnabled = $true }
+        }
+        Mock -ModuleName ITAdminTools Get-MgServicePrincipalAppRoleAssignment {
+            switch ($ServicePrincipalId) {
+                'sp-backup' { [pscustomobject]@{ ResourceId = 'sp-graph'; AppRoleId = 'role-mail' } }
+                'sp-sign' { [pscustomobject]@{ ResourceId = 'sp-graph'; AppRoleId = 'role-users' } }
+                'sp-own' { [pscustomobject]@{ ResourceId = 'sp-graph'; AppRoleId = 'role-users' } }
+            }
+        }
+        Mock -ModuleName ITAdminTools Get-MgOauth2PermissionGrant {
+            [pscustomobject]@{ ClientId = 'sp-crm'; ConsentType = 'Principal'; PrincipalId = 'u-1'; Scope = 'openid profile User.Read Mail.ReadWrite' }
+            [pscustomobject]@{ ClientId = 'sp-crm'; ConsentType = 'Principal'; PrincipalId = 'u-2'; Scope = 'openid User.Read' }
+            [pscustomobject]@{ ClientId = 'sp-sign'; ConsentType = 'AllPrincipals'; PrincipalId = $null; Scope = 'User.Read' }
+        }
+        $script:rows = Get-ThirdPartyApp
+    }
+
+    It 'skips Microsoft, own-tenant and permissionless apps' {
+        $rows.App | Sort-Object | Should -Be @('Example Backup', 'Example CRM', 'Quick Sign')
+        (Get-ThirdPartyApp -IncludeOwnApps).App | Should -Contain 'Inventory Sync Script'
+    }
+
+    It 'resolves application permission names and flags high-risk ones first' {
+        $backup = $rows | Where-Object App -eq 'Example Backup'
+        $backup.AppPermissions | Should -Be 'Mail.Read'
+        $backup.Reason | Should -Be 'high-risk permissions: Mail.Read'
+        $rows[2].App | Should -Be 'Quick Sign'
+    }
+
+    It 'summarizes delegated consent' {
+        $crm = $rows | Where-Object App -eq 'Example CRM'
+        $crm.ConsentedBy | Should -Be '2 user(s)'
+        $crm.DelegatedPermissions | Should -Be 'Mail.ReadWrite, openid, profile, User.Read'
+        $crm.HighRisk | Should -Be 'Mail.ReadWrite'
+        ($rows | Where-Object App -eq 'Quick Sign').ConsentedBy | Should -Be 'admin (all users)'
+    }
+
+    It 'flags unverified publishers with tenant-wide access' {
+        $sign = $rows | Where-Object App -eq 'Quick Sign'
+        $sign.Publisher | Should -Be 'unverified'
+        $sign.Reason | Should -Be 'unverified publisher with tenant-wide access'
+        (Get-ThirdPartyApp -FlaggedOnly).Count | Should -Be 3
     }
 }
 

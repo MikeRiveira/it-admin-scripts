@@ -4,7 +4,7 @@
 ![PowerShell](https://img.shields.io/badge/PowerShell-7.2%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**PowerShell tools for the jobs a multi-site IT team repeats every month:** finding licenses you pay for but don't use, cleaning up stale devices and guests, closing MFA gaps, catching mail quietly forwarded outside the company, and offboarding an employee the same safe way every time.
+**PowerShell tools for the jobs a multi-site IT team repeats every month:** finding licenses you pay for but don't use, cleaning up stale devices and guests, closing MFA gaps, reviewing vendor access, catching mail quietly forwarded outside the company, and offboarding an employee the same safe way every time.
 
 > I built these for my work as IT Manager for a dealership group with six stores across New York and New Jersey. This public version is generic, and the examples and tests use a fictional company, **Demo Auto Group** (`demoauto.test`).
 
@@ -20,6 +20,8 @@
 | `Get-ExternalForwarding` | Which mailboxes send mail outside the company, through mailbox forwarding or inbox rules (a classic sign of a compromised account) | No |
 | `Get-GuestUserReport` | Which guest accounts never accepted their invitation or haven't signed in for 90+ days | No |
 | `Get-SharedMailboxLicense` | Which shared mailboxes carry a license they don't need (under 50 GB, no archive, no hold) | No |
+| `Get-VendorAccount` | Which vendor, contractor and remote-support accounts still have access, and which are idle, hold an admin role or never expire their password | No |
+| `Get-ThirdPartyApp` | Which outside apps hold standing permissions to your tenant (mail, files, directory), and which come from unverified publishers | No |
 | `Invoke-UserOffboarding` | Blocks sign-in, revokes sessions, converts the mailbox to shared, removes groups, then removes licenses, logging every step | **Yes**, with `-WhatIf` and a confirmation prompt |
 
 Every command returns objects, so you can sort, filter or send the results anywhere:
@@ -39,6 +41,31 @@ Mailbox                  Method               Target                 Enabled Rul
 fwd@demoauto.test        Mailbox forwarding   someone@freemail.test  True
 ar.clerk@demoauto.test   Inbox rule: forward  paydesk@attacker.test  True    Invoices
 ```
+
+## Review vendor access
+
+The DMS vendor's support tech, the firewall installer, the marketing agency: outside people get real accounts and outside apps get real permissions, and both outlast the contract. Two commands cover the quarterly vendor review (and the FTC Safeguards Rule's access-control requirement):
+
+```powershell
+Get-VendorAccount -InternalCompany 'Demo Auto Group' -FlaggedOnly | Format-Table User, Company, Reason
+Get-ThirdPartyApp -FlaggedOnly | Format-Table App, Publisher, ConsentedBy, Reason
+```
+
+```text
+User                         Company               Reason
+----                         -------               ------
+netsetup@demoauto.test       Example Networks LLC  no sign-in for 272 days; admin role: Global Administrator
+dms.helpdesk@demoauto.test                         password never expires
+ext-marketing@demoauto.test  Demo Auto Group       never signed in
+
+App             Publisher            ConsentedBy        Reason
+---             ---------            -----------        ------
+Example Backup  Example Backup Inc.                     high-risk permissions: Mail.Read
+Example CRM     Example CRM Co.      2 user(s)          high-risk permissions: Mail.ReadWrite
+Quick Sign      unverified           admin (all users)  unverified publisher with tenant-wide access
+```
+
+Vendor accounts are found by a group you name (`-VendorGroupId`, the most reliable), a company name that isn't yours (`-InternalCompany`), or names like `ext-*`, `*vendor*` and `*contractor*`. Sign-ins count both interactive and background logins, so a quiet service account isn't mistaken for an unused one.
 
 ## Offboarding, safely
 
@@ -98,6 +125,8 @@ Remove licenses      Done    1 license(s) freed
 | `Get-ExternalForwarding` | `Connect-ExchangeOnline` (View-Only Recipients or Global Reader) |
 | `Get-GuestUserReport` | `User.Read.All`, `AuditLog.Read.All` (sign-in dates need Entra ID P1) |
 | `Get-SharedMailboxLicense` | `User.Read.All`, `Organization.Read.All`, plus `Connect-ExchangeOnline` |
+| `Get-VendorAccount` | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory`, `GroupMember.Read.All` |
+| `Get-ThirdPartyApp` | `Application.Read.All`, `DelegatedPermissionGrant.Read.All` |
 | `Invoke-UserOffboarding` | `User.ReadWrite.All`, `GroupMember.ReadWrite.All`, `Directory.Read.All`, plus `Connect-ExchangeOnline` for mailbox steps |
 
 ## Tests
