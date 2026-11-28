@@ -9,5 +9,8 @@ Export-ModuleMember -Function @(
     'Get-LicenseReport'
     'Get-StaleDevice'
     'Get-MfaGap'
+    'Get-ExternalForwarding'
+    'Get-GuestUserReport'
+    'Get-SharedMailboxLicense'
     'Invoke-UserOffboarding'
 )
