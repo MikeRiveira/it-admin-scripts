@@ -12,5 +12,7 @@ Export-ModuleMember -Function @(
     'Get-ExternalForwarding'
     'Get-GuestUserReport'
     'Get-SharedMailboxLicense'
+    'Get-VendorAccount'
+    'Get-ThirdPartyApp'
     'Invoke-UserOffboarding'
 )
